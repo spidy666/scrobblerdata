@@ -19,9 +19,12 @@ header{padding:40px 22px;border-radius:20px;background:linear-gradient(135deg,#4
 h1{margin:0;font-size:clamp(2rem,10vw,3.2rem);line-height:1.05}
 section{background:#1a1a19;border-radius:16px;padding:18px;margin-top:14px}
 h2{margin:0 0 12px;font-size:1.15rem}
+h2.chapter{margin:34px 4px 0;font-size:1.7rem;scroll-margin-top:56px}
+nav{position:sticky;top:0;z-index:5;display:flex;gap:6px;overflow-x:auto;padding:10px 0;background:#0f0f12}
+nav a{flex:1;text-align:center;white-space:nowrap;padding:6px 8px;border-radius:99px;background:#26262a;color:#f4f4f6;text-decoration:none;font-size:.85rem}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .tile{background:#26262a;border-radius:12px;padding:12px;min-width:0}
-.tile b{display:block;font-size:1.6rem;overflow-wrap:anywhere}
+.tile b{display:block;font-size:clamp(1.1rem,5.2vw,1.6rem);overflow-wrap:anywhere}
 .muted,.tile span,li small{color:#a9a9b2;font-size:.85rem}
 ol{list-style:none;margin:0;padding:0;counter-reset:r}
 li{counter-increment:r;display:flex;gap:12px;align-items:center;padding:7px 0;border-top:1px solid #2c2c30}
@@ -107,12 +110,6 @@ def _ranking(entries, covers=None):
         for (title, sub, count), image in zip(entries, images)
     )
     return f"<ol>{rows}</ol>" if rows else '<p class="muted">Keine Daten.</p>'
-
-
-def _ranking_plain(counts):
-    """Chronological decade table."""
-    rows = "".join(f"<tr><td>{d}er</td><td>{number(c)}×</td></tr>" for d, c in counts)
-    return f"<table>{rows}</table>"
 
 
 def _chart(chart_id, title, labels, values):
@@ -208,7 +205,7 @@ def _card(data):
     }
     # "<" is escaped so that names cannot close the script element.
     payload = json.dumps(card).replace("<", "\\u003c")
-    html = _section("Zum Teilen", (
+    html = _section("Deine Karte", (
         '<canvas id="card" width="1080" height="1920" aria-label="Teilbare Karte"></canvas>'
         '<p><a id="card-download" class="button">Als Bild speichern</a></p>'))
     return html, f"<script>const CARD = {payload};{CARD_SCRIPT}</script>"
@@ -297,9 +294,12 @@ def render(data):
     streak, streak_from, streak_to = data["streak"]
     active_day, active_count = data["most_active_day"]
 
-    parts = [
-        f"<header><h1>{title}</h1></header>{story.START_BUTTON}",
-        _section("Überblick", _tiles([
+    extra = extras.blocks(data)
+    card_html, card_script = _card(data)
+    all_years = "" if year else " (alle Jahre summiert)"
+
+    overview = [
+        _section("In Zahlen", _tiles([
             ("Listens", number(summary["listens"]), ""),
             ("Minuten gehört", number(round(summary["total_ms"] / 60_000)),
              f"{hours(summary['total_ms'])}, {percent(summary['estimated_percent'])} der Listens mit 3:30 geschätzt"),
@@ -307,16 +307,47 @@ def render(data):
             ("Alben", number(summary["albums"]), ""),
             ("Tracks", number(summary["tracks"]), ""),
         ])),
+        _types(data["listener_types"]),
+        _age(data["listening_age"]) if data["listening_age"] else "",
+        _comparison(data) if data["previous"] else "",
+    ]
+
+    new = data["new_artists"]
+    discovered = ""
+    if new:
+        note = "" if new["has_earlier_data"] else (
+            '<p class="muted">Es gibt keine älteren Daten, daher gilt jeder Künstler als neu.</p>')
+        discovered = _section("Neu entdeckt", _tiles([
+            ("Neue Künstler", number(new["count"]), f"{percent(new['artist_percent'])} aller Künstler"),
+            ("Anteil an den Listens", percent(new["listen_percent"]), ""),
+        ]) + note + _ranking([(a, None, c) for a, c in new["top"]]))
+
+    artists = [
         _section("Top-Künstler", _ranking([(a, None, c) for a, c in data["top_artists"]])),
-        _section("Top-Alben", _ranking([(t, a, c) for (t, a), c in data["top_albums"]], data["album_covers"])),
-        _section("Top-Tracks", _ranking([(t, a, c) for (t, a), c in data["top_tracks"]])),
-        _section("Top-Künstler pro Monat" + ("" if year else " (alle Jahre summiert)"), "<table>" + "".join(
+        _artist_tracks(data["top_artist_tracks"]),
+        extra.get("race", ""),
+        _section("Top-Künstler pro Monat" + all_years, "<table>" + "".join(
             f"<tr><td>{MONTHS[m - 1]}</td><td>{escape(a)}</td><td>{number(c)}×</td></tr>"
             for m, a, c in data["monthly_top_artists"]) + "</table>"),
-        _chart("months", "Listens pro Monat" + ("" if year else " (alle Jahre summiert)"),
-               MONTHS, data["per_month"]),
+        discovered,
+        extra.get("mainstream", ""),
+        extra.get("countries", ""),
+    ]
+
+    music = [
+        _favorite(data["favorite_track"]) if data["favorite_track"] else "",
+        _section("Top-Tracks", _ranking([(t, a, c) for (t, a), c in data["top_tracks"]])),
+        _section("Top-Alben", _ranking([(t, a, c) for (t, a), c in data["top_albums"]], data["album_covers"])),
+        *(extra.get(key, "") for key in ("genres", "trend", "decades")),
+    ]
+
+    times = [
+        extra.get("years", ""),
+        _chart("months", "Listens pro Monat" + all_years, MONTHS, data["per_month"]),
+        extra["calendar"],
         _chart("weekdays", "Wochentage", WEEKDAYS, data["per_weekday"]),
         _chart("clock", "Listening Clock (Uhrzeit)", [f"{h:02d}" for h in range(24)], data["per_hour"]),
+        extra["week"],
         _section("Highlights", _tiles([
             ("Längste Serie", f"{streak} {'Tag' if streak == 1 else 'Tage'}",
              f"{day(streak_from)} – {day(streak_to)}"),
@@ -326,33 +357,21 @@ def render(data):
             f'{first["when"].strftime("%d.%m.%Y um %H:%M Uhr")}</span><br>'
             f"<b>{escape(first['track'])}</b> von {escape(first['artist'])}</p>"
         )),
+        extra["milestones"],
     ]
 
-    genres, eras = data["genres"], data["decades"]
-    if genres["top"]:
-        parts.insert(5, _section("Top-Genres", _ranking([(g, None, c) for g, c in genres["top"]])
-                                 + _coverage(genres["coverage_percent"])))
-    if eras["counts"]:
-        parts.insert(6 if genres["top"] else 5, _section(
-            "Aus welchen Jahrzehnten", _ranking_plain(eras["counts"]) + _coverage(eras["coverage_percent"])))
-    extra = [_types(data["listener_types"])]
-    if data["listening_age"]:
-        extra.append(_age(data["listening_age"]))
-    parts[3:3] = [_artist_tracks(data["top_artist_tracks"])]  # right after the top artists
-    parts[2:2] = extra
-    if data["favorite_track"]:
-        parts.insert(2, _favorite(data["favorite_track"]))
-
-    new = data["new_artists"]
-    if new:
-        note = "" if new["has_earlier_data"] else (
-            '<p class="muted">Es gibt keine älteren Daten, daher gilt jeder Künstler als neu.</p>')
-        parts.append(_section("Neu entdeckt", _tiles([
-            ("Neue Künstler", number(new["count"]), f"{percent(new['artist_percent'])} aller Künstler"),
-            ("Anteil an den Listens", percent(new["listen_percent"]), ""),
-        ]) + note + _ranking([(a, None, c) for a, c in new["top"]])))
-    if data["previous"]:
-        parts.append(_comparison(data))
+    chapters = [
+        ("ueberblick", "Überblick", overview),
+        ("kuenstler", "Künstler", artists),
+        ("musik", "Musik", music),
+        ("zeiten", "Zeiten", times),
+        ("teilen", "Teilen", [card_html]),
+    ]
+    nav = "".join(f'<a href="#{key}">{label}</a>' for key, label, _ in chapters)
+    parts = [f"<header><h1>{title}</h1></header>{story.START_BUTTON}<nav>{nav}</nav>"]
+    for key, label, blocks in chapters:
+        parts.append(f'<h2 class="chapter" id="{key}">{label}</h2>')
+        parts.extend(block for block in blocks if block)
     if data["duplicates_removed"]:
         parts.append(
             f'<p class="muted">{number(data["duplicates_removed"])} Doppel-Einträge (gleicher Track '
@@ -364,11 +383,6 @@ def render(data):
         {"id": "weekdays", "labels": WEEKDAYS, "values": data["per_weekday"]},
         {"id": "clock", "labels": [f"{h:02d}" for h in range(24)], "values": data["per_hour"]},
     ]
-    parts[len(parts) - 1:len(parts) - 1] = extras.sections(data)
-
-    card_html, card_script = _card(data)
-    parts.insert(len(parts) - 1, card_html)
-
     return (
         '<!doctype html>\n<html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'

@@ -34,8 +34,12 @@ def _note(text):
     return f'<p class="muted">{text}</p>'
 
 
+def _known(percent):
+    return f"Bekannt für {percent:.1f}".replace(".", ",") + " % der Listens."
+
+
 def _coverage(value):
-    return _note(f"Bekannt für {value:.1f} % der Listens.".replace(".", ",", 1))
+    return _note(_known(value))
 
 
 def _table(rows):
@@ -88,9 +92,6 @@ def _chart_specs(data):
     def listens(values):
         return [("Listens", values)]
 
-    top = data["top_artists"]
-    add("artists", "Top-Künstler im Vergleich", [a for a, _ in top], listens([n for _, n in top]),
-        horizontal=True)
     progress = data["artist_progress"]
     if progress and len(progress[0][1]) > 1:
         add("race", "Rennen deiner Top 5", MONTHS[: len(progress[0][1])], progress, kind="line",
@@ -100,13 +101,14 @@ def _chart_specs(data):
         add("years", "Listens pro Jahr", [str(y) for y in years], listens(list(years.values())),
             note="Jahre ohne Daten fehlen auf der Achse.")
     genres = data["genres"]["top"]
-    add("genres", "Genres im Vergleich", [g for g, _ in genres], listens([n for _, n in genres]),
-        horizontal=True)
+    add("genres", "Top-Genres", [g for g, _ in genres], listens([n for _, n in genres]),
+        horizontal=True, note=_known(data["genres"]["coverage_percent"]))
     decades = data["decades"]["counts"]
-    add("decades", "Jahrzehnte", [f"{d}er" for d, _ in decades], listens([n for _, n in decades]))
+    add("decades", "Aus welchen Jahrzehnten", [f"{d}er" for d, _ in decades],
+        listens([n for _, n in decades]), note=_known(data["decades"]["coverage_percent"]))
     lands = data["countries"]["top"]
-    add("countries", "Herkunftsländer", [c for c, _ in lands], listens([n for _, n in lands]),
-        horizontal=True)
+    add("countries", "Woher deine Musik kommt", [c for c, _ in lands], listens([n for _, n in lands]),
+        horizontal=True, note=_known(data["countries"]["coverage_percent"]))
     return specs
 
 
@@ -140,11 +142,14 @@ def _week_grid(data):
                     + _note(f"Wochentag mal Uhrzeit. Je heller, desto mehr; Maximum {_number(peak)}."))
 
 
-def sections(data):
-    parts = [_week_grid(data), *map(_chart_section, _chart_specs(data)), _calendar(data)]
-    parts.append(_section("Meilensteine", _table(
+def blocks(data):
+    """{key: section HTML} for everything this module can show; empty ones are left out."""
+    result = {spec["id"][2:]: _chart_section(spec) for spec in _chart_specs(data)}
+    result["week"] = _week_grid(data)
+    result["calendar"] = _calendar(data)
+    result["milestones"] = _section("Meilensteine", _table(
         (f"{_number(n)}.", f"{day:%d.%m.%Y}", f"{escape(track)}<br><small>{escape(artist)}</small>")
-        for n, day, artist, track in data["milestones"])))
+        for n, day, artist, track in data["milestones"]))
 
     pop = data["mainstream"]
     if pop:
@@ -153,30 +158,24 @@ def sections(data):
             for label, entry in (("Bekanntester", pop["most_popular"]), ("Geheimtipp", pop["most_obscure"]))
             if entry
         ]
-        parts.append(_section("Mainstream-Wert", (
+        result["mainstream"] = _section("Mainstream-Wert", (
             f'<div class="tile"><b>{_number(pop["median_listeners"])}</b><span>So viele ListenBrainz-'
             "Nutzer haben den Künstler eines typischen Listens von dir gehört (Median).</span></div>"
             + _table(rows) + _note("Vergleich unter deinen Top-20-Künstlern, Stand des letzten Abrufs.")
-            + _coverage(pop["coverage_percent"]))))
-
-    lands = data["countries"]
-    if lands["top"]:
-        parts.append(_section("Woher deine Musik kommt", _table(
-            (escape(name), f"{_number(n)}×") for name, n in lands["top"])
-            + _coverage(lands["coverage_percent"])))
+            + _coverage(pop["coverage_percent"])))
 
     trend = data["genre_trend"]
     if trend["series"] and len(trend["periods"]) > 1:
         labels = _labels(data)
         table = _table([["", *labels]] + [
             [escape(g), *(f"{v:.0f} %" for v in values)] for g, values in trend["series"]])
-        parts.append(_section("Genre-Verlauf", (
+        result["trend"] = _section("Genre-Verlauf", (
             '<div class="chart" style="height:280px"><canvas id="trend" role="img" '
             'aria-label="Genre-Verlauf"></canvas></div>'
             f'<details class="songs"><summary>Als Tabelle</summary><div class="scroll">{table}</div></details>'
             + _note("Anteil der Listens mit bekanntem Genre. Ein Listen kann mehrere Genres haben. "
-            "Zeiträume ohne Daten fehlen auf der Achse."))))
-    return parts
+            "Zeiträume ohne Daten fehlen auf der Achse.")))
+    return result
 
 
 def _labels(data):
