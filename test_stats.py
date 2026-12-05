@@ -177,3 +177,12 @@ def test_weekday_hour_and_artist_progress(conn):
     assert stats.weekday_hour(listens)[0][23] == 2
     assert stats.artist_progress(listens) == [("A", [1, 1, 2])]
     assert stats.artist_progress([]) == []
+
+
+def test_searched_cover_fills_gap(conn):
+    add(conn, ts(2012, 1, 1, 10), artist="A", release="R (Deluxe)")
+    assert stats.albums_without_cover(db.load_listens(conn)) == {("A", "R (Deluxe)")}
+    db.save_album_cover(conn, "A", "R (Deluxe)", "u")
+    listens = db.load_listens(conn)
+    assert stats.albums_without_cover(listens) == set()
+    assert listens[0][8] == "u"

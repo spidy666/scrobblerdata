@@ -1,5 +1,6 @@
 """Minimal ListenBrainz API client with rate limiting and retries."""
 
+import re
 import time
 
 import requests
@@ -7,6 +8,8 @@ import requests
 API_ROOT = "https://api.listenbrainz.org/1"
 MUSICBRAINZ_ARTISTS = "https://musicbrainz.org/ws/2/artist"
 ARTIST_BATCH_SIZE = 50
+MUSICBRAINZ_RELEASE_GROUPS = "https://musicbrainz.org/ws/2/release-group"
+COVER_ART_ROOT = "https://coverartarchive.org/release-group"
 PAGE_SIZE = 1000
 METADATA_BATCH_SIZE = 50
 MAX_RETRIES = 6
@@ -60,6 +63,30 @@ class ListenBrainzClient:
         countries = {x["id"]: _country(x) for x in found.get("artists", [])}
         return {m: (countries.get(m), listeners.get(m)) for m in mbids}
 
+    def find_album_cover(self, artist, album):
+        """Cover URL of the release group matching artist and title, or None."""
+        title = base_title(album)
+        self.sleep(1.1)  # MusicBrainz: one request per second, no LB token
+        found = self._get(
+            MUSICBRAINZ_RELEASE_GROUPS,
+            {"query": f'releasegroup:"{_quote(title)}" AND artist:"{_quote(artist)}"',
+             "fmt": "json", "limit": 5},
+            headers={"Authorization": None},
+        )
+        for group in found.get("release-groups", []):
+            if _plain(base_title(group.get("title", ""))) != _plain(title):
+                continue
+            url = f"{COVER_ART_ROOT}/{group['id']}/front-250"
+            # Only check that an image exists; the report loads it later.
+            response = self.session.head(
+                url, headers={"Authorization": None}, timeout=TIMEOUT_SECONDS
+            )
+            if response.status_code in (200, 307):
+                return url
+            if response.status_code != 404:
+                raise ApiError(f"Cover Art Archive: HTTP {response.status_code}")
+        return None
+
     def _get(self, url, params, json=None, headers=None):
         """GET, or POST if a JSON body is given."""
         for attempt in range(MAX_RETRIES + 1):
@@ -93,6 +120,19 @@ class ListenBrainzClient:
             wait = _header_int(headers, "X-RateLimit-Reset-In", 1) + 1
             self.log(f"  Rate-Limit erreicht, warte {wait}s")
             self.sleep(wait)
+
+
+def base_title(title):
+    """Album title without a trailing edition note such as "(Deluxe Version)"."""
+    return re.sub(r"\s*[(\[][^()\[\]]*[)\]]\s*$", "", title).strip() or title
+
+
+def _plain(title):
+    return re.sub(r"\W+", "", title.casefold())
+
+
+def _quote(text):
+    return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def parse_recording_info(entry):

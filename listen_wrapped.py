@@ -6,6 +6,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import requests
 from dotenv import load_dotenv
 
 import api
@@ -96,6 +97,19 @@ def fetch_artists(conn, client, log=print):
         log(f"Künstlerdaten: {min(start + size, len(missing))}/{len(missing)}")
 
 
+def fetch_covers(conn, client, log=print):
+    """Search covers for top albums that have none via their recordings."""
+    wanted = sorted(stats.albums_without_cover(db.load_listens(conn)) - db.searched_albums(conn))
+    for number, (artist, album) in enumerate(wanted, 1):
+        try:
+            cover = client.find_album_cover(artist, album)
+        except (api.ApiError, requests.RequestException) as exc:
+            log(f"Cover {number}/{len(wanted)} übersprungen ({exc}); nächster Sync versucht es erneut.")
+            continue
+        db.save_album_cover(conn, artist, album, cover)
+        log(f"Cover {number}/{len(wanted)}: {artist} – {album}: {'gefunden' if cover else 'keines'}")
+
+
 def _day(timestamp):
     return datetime.fromtimestamp(timestamp, stats.TZ).strftime("%d.%m.%Y")
 
@@ -110,6 +124,7 @@ def cmd_sync(args):
         sync(conn, client, max_pages=args.max_pages, full=args.full)
         fetch_info(conn, client)
         fetch_artists(conn, client)
+        fetch_covers(conn, client)
     except KeyboardInterrupt:
         print("\nAbgebrochen. Erneuter Aufruf setzt den Sync fort.")
         sys.exit(130)

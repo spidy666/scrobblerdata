@@ -244,7 +244,9 @@ CARD_SCRIPT = """
   CARD.covers.forEach((url, i) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
-    image.onload = () => { g.drawImage(image, 80 + i * 235, 1360, 215, 215); save(); };
+    // Centre the row, however many covers there are.
+    const left = (1080 - CARD.covers.length * 235 + 20) / 2;
+    image.onload = () => { g.drawImage(image, left + i * 235, 1375, 215, 215); save(); };
     image.src = url;
   });
 })();

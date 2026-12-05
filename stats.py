@@ -369,6 +369,20 @@ def artist_progress(listens, n=5):
     return [(name, values[:last]) for name, values in result]
 
 
+def albums_without_cover(listens):
+    """{(artist, album)} spellings of top albums (any year or all time) lacking a cover."""
+    history, _ = dedupe(listens)
+    periods = [history] + [filter_year(history, y) for y in listens_per_year(history)]
+    wanted = set()
+    for period in periods:
+        albums = top_albums(period)
+        for ((album, artist), _), cover in zip(albums, album_covers(period, albums)):
+            if not cover:
+                key = (_norm(artist), _norm(album))
+                wanted |= {(x[1], x[3]) for x in period if _album_key(x) == key}
+    return wanted
+
+
 def _summary(listens):
     return {**distinct_counts(listens), **listening_time(listens)}
 

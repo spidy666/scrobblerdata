@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS recording_links (
     release_name   TEXT,     -- release the cover belongs to
     cover_url      TEXT
 );
+CREATE TABLE IF NOT EXISTS album_search (  -- covers found by artist + album name
+    artist_name  TEXT NOT NULL,
+    release_name TEXT NOT NULL,
+    cover_url    TEXT,        -- NULL: searched, nothing found
+    PRIMARY KEY (artist_name, release_name)
+);
 CREATE TABLE IF NOT EXISTS artist_info (
     artist_mbid TEXT PRIMARY KEY,
     country     TEXT,        -- English area name from MusicBrainz
@@ -169,6 +175,15 @@ def save_artists(conn, artists):
         )
 
 
+def searched_albums(conn):
+    return set(conn.execute("SELECT artist_name, release_name FROM album_search"))
+
+
+def save_album_cover(conn, artist, release, cover_url):
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO album_search VALUES (?, ?, ?)", (artist, release, cover_url))
+
+
 def load_listens(conn):
     """All listens, oldest first, with the best known duration.
 
@@ -179,11 +194,13 @@ def load_listens(conn):
     rows = conn.execute(
         "SELECT l.listened_at, l.artist_name, l.track_name, l.release_name, "
         "       COALESCE(l.duration_ms, r.length_ms), r.release_year, r.genres, k.artist_mbid, "
-        "       CASE WHEN LOWER(k.release_name) = LOWER(l.release_name) THEN k.cover_url END, "
+        "       COALESCE(CASE WHEN LOWER(k.release_name) = LOWER(l.release_name) "
+        "                THEN k.cover_url END, s.cover_url), "
         "       a.country, a.listeners "
         "FROM listens l LEFT JOIN recording_info r USING (recording_mbid) "
         "LEFT JOIN recording_links k USING (recording_mbid) "
         "LEFT JOIN artist_info a ON a.artist_mbid = k.artist_mbid "
+        "LEFT JOIN album_search s ON s.artist_name = l.artist_name AND s.release_name = l.release_name "
         "ORDER BY l.listened_at, l.artist_name, l.track_name"
     )
     return [row[:6] + (tuple(json.loads(row[6] or "[]")),) + row[7:] for row in rows]

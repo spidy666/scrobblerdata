@@ -58,7 +58,8 @@ links zurück (am Rechner: Pfeiltasten, Esc schließt).
   (Top-Künstler ab 20 %), Dauerschleife (Top-10-Tracks ab 30 %), sonst Allrounder.
 - Mainstream-Wert: Median der ListenBrainz-Hörerzahl des Künstlers über deine
   Listens. Herkunftsland: erster genannter Künstler laut MusicBrainz.
-- Cover nur, wenn der Albumtitel zur Veröffentlichung bei MusicBrainz passt.
+- Cover: über die Aufnahme, wenn der Albumtitel passt; sonst sucht `sync` für
+  Top-Alben nach Künstler und Titel (Zusätze wie „(Deluxe)“ werden ignoriert).
 - Meilensteine zählen innerhalb des Report-Zeitraums.
 - Ohne `--year` summiert das Monatsdiagramm alle Jahre je Kalendermonat.
 
