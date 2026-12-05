@@ -1,0 +1,146 @@
+"""SQLite storage for listens."""
+
+import csv
+import sqlite3
+
+COLUMNS = (
+    "listened_at",
+    "artist_name",
+    "track_name",
+    "release_name",
+    "recording_msid",
+    "recording_mbid",
+    "duration_ms",
+    "submission_client",
+)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS listens (
+    listened_at       INTEGER NOT NULL,  -- Unix timestamp, UTC
+    artist_name       TEXT NOT NULL,
+    track_name        TEXT NOT NULL,
+    release_name      TEXT,
+    recording_msid    TEXT,
+    recording_mbid    TEXT,
+    duration_ms       INTEGER,
+    submission_client TEXT,
+    UNIQUE (listened_at, artist_name, track_name)
+);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS recording_lengths (
+    recording_mbid TEXT PRIMARY KEY,
+    length_ms      INTEGER  -- NULL: looked up, but MusicBrainz has no length
+);
+"""
+
+
+def connect(path):
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def parse_listen(raw):
+    """Convert one API listen object into a row dict."""
+    meta = raw.get("track_metadata") or {}
+    info = meta.get("additional_info") or {}
+    mapping = meta.get("mbid_mapping") or {}
+    return {
+        "listened_at": int(raw["listened_at"]),
+        "artist_name": meta.get("artist_name") or "",
+        "track_name": meta.get("track_name") or "",
+        "release_name": meta.get("release_name") or None,
+        "recording_msid": raw.get("recording_msid") or info.get("recording_msid"),
+        "recording_mbid": mapping.get("recording_mbid") or info.get("recording_mbid") or None,
+        "duration_ms": _duration_ms(info, mapping),
+        "submission_client": info.get("submission_client") or None,
+    }
+
+
+def _duration_ms(info, mapping):
+    # additional_info may carry "duration_ms" or "duration" (seconds).
+    candidates = (
+        (info.get("duration_ms"), 1),
+        (info.get("duration"), 1000),
+        (mapping.get("duration_ms"), 1),
+    )
+    for value, factor in candidates:
+        try:
+            ms = int(float(value) * factor)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if ms > 0:
+            return ms
+    return None
+
+
+def insert_listens(conn, rows):
+    """Insert rows, skipping duplicates. Returns the number of new rows."""
+    before = conn.total_changes
+    placeholders = ", ".join(f":{c}" for c in COLUMNS)
+    with conn:
+        conn.executemany(
+            f"INSERT OR IGNORE INTO listens ({', '.join(COLUMNS)}) VALUES ({placeholders})",
+            rows,
+        )
+    return conn.total_changes - before
+
+
+def count(conn):
+    return conn.execute("SELECT COUNT(*) FROM listens").fetchone()[0]
+
+
+def newest_ts(conn):
+    return conn.execute("SELECT MAX(listened_at) FROM listens").fetchone()[0]
+
+
+def get_meta(conn, key):
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(conn, key, value):
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+
+def mbids_without_length(conn):
+    """Recording MBIDs that have not been looked up yet."""
+    rows = conn.execute(
+        "SELECT DISTINCT recording_mbid FROM listens "
+        "WHERE recording_mbid IS NOT NULL AND duration_ms IS NULL "
+        "AND recording_mbid NOT IN (SELECT recording_mbid FROM recording_lengths)"
+    )
+    return [row[0] for row in rows]
+
+
+def save_lengths(conn, lengths):
+    """Store a mapping of recording MBID to length in ms (or None)."""
+    with conn:
+        conn.executemany("INSERT OR REPLACE INTO recording_lengths VALUES (?, ?)", lengths.items())
+
+
+def load_listens(conn):
+    """All listens, oldest first, with the best known duration.
+
+    Returns tuples (listened_at, artist, track, release, duration_ms).
+    """
+    return conn.execute(
+        "SELECT l.listened_at, l.artist_name, l.track_name, l.release_name, "
+        "       COALESCE(l.duration_ms, r.length_ms) "
+        "FROM listens l LEFT JOIN recording_lengths r USING (recording_mbid) "
+        "ORDER BY l.listened_at, l.artist_name, l.track_name"
+    ).fetchall()
+
+
+def export_csv(conn, path):
+    """Write all listens to CSV, oldest first. Returns the number of rows."""
+    rows = conn.execute(f"SELECT {', '.join(COLUMNS)} FROM listens ORDER BY listened_at")
+    written = 0
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(COLUMNS)
+        for row in rows:
+            writer.writerow(row)
+            written += 1
+    return written

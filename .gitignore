@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+listens.db
+listens.csv
+wrapped_*.html

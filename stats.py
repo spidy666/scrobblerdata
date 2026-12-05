@@ -1,0 +1,196 @@
+"""Pure statistics functions.
+
+A "listen" is a tuple (listened_at, artist, track, release, duration_ms) with a
+UTC Unix timestamp; all functions expect lists sorted by listened_at.
+Names are compared case-insensitively and shown in their most common spelling.
+"""
+
+from collections import Counter, defaultdict
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo("Europe/Berlin")
+DEFAULT_DURATION_MS = 210_000  # 3:30
+DUPLICATE_WINDOW_SECONDS = 2
+TOP_N = 10
+
+
+def local(timestamp):
+    return datetime.fromtimestamp(timestamp, TZ)
+
+
+def _norm(name):
+    return (name or "").strip().casefold()
+
+
+def dedupe(listens, window=DUPLICATE_WINDOW_SECONDS):
+    """Drop repeats of a track within `window` seconds. Returns (kept, removed).
+
+    A chain of repeats, each within the window of the one before, counts once.
+    """
+    last_seen = {}
+    kept, removed = [], []
+    for listen in listens:
+        key = (_norm(listen[1]), _norm(listen[2]))
+        if key in last_seen and listen[0] - last_seen[key] <= window:
+            removed.append(listen)
+        else:
+            kept.append(listen)
+        last_seen[key] = listen[0]
+    return kept, removed
+
+
+def filter_year(listens, year):
+    return [x for x in listens if local(x[0]).year == year]
+
+
+def listens_per_year(listens):
+    return dict(sorted(Counter(local(x[0]).year for x in listens).items()))
+
+
+def _artist_key(listen):
+    return _norm(listen[1]) or None
+
+
+def _album_key(listen):
+    return (_norm(listen[1]), _norm(listen[3])) if _norm(listen[3]) else None
+
+
+def _track_key(listen):
+    return (_norm(listen[1]), _norm(listen[2]))
+
+
+def distinct_counts(listens):
+    def distinct(key):
+        return len({key(x) for x in listens} - {None})
+
+    return {
+        "listens": len(listens),
+        "artists": distinct(_artist_key),
+        "albums": distinct(_album_key),
+        "tracks": distinct(_track_key),
+    }
+
+
+def _top(listens, key, label, n=TOP_N):
+    counts = Counter()
+    spellings = defaultdict(Counter)
+    for listen in listens:
+        k = key(listen)
+        if k is not None:
+            counts[k] += 1
+            spellings[k][label(listen)] += 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
+    return [(spellings[k].most_common(1)[0][0], number) for k, number in ranked]
+
+
+def top_artists(listens, n=TOP_N):
+    """[(artist, count)]"""
+    return _top(listens, _artist_key, lambda x: x[1], n)
+
+
+def top_albums(listens, n=TOP_N):
+    """[((album, artist), count)]"""
+    return _top(listens, _album_key, lambda x: (x[3], x[1]), n)
+
+
+def top_tracks(listens, n=TOP_N):
+    """[((track, artist), count)]"""
+    return _top(listens, _track_key, lambda x: (x[2], x[1]), n)
+
+
+def listening_time(listens):
+    """Total time in ms and the percentage of listens that had to be estimated."""
+    estimated = sum(1 for x in listens if not x[4])
+    total = sum(x[4] or DEFAULT_DURATION_MS for x in listens)
+    percent = 100 * estimated / len(listens) if listens else 0.0
+    return {"total_ms": total, "estimated_percent": percent}
+
+
+def per_month(listens):
+    counts = Counter(local(x[0]).month for x in listens)
+    return [counts[m] for m in range(1, 13)]
+
+
+def per_weekday(listens):
+    """Monday first."""
+    counts = Counter(local(x[0]).weekday() for x in listens)
+    return [counts[d] for d in range(7)]
+
+
+def per_hour(listens):
+    counts = Counter(local(x[0]).hour for x in listens)
+    return [counts[h] for h in range(24)]
+
+
+def longest_streak(listens):
+    """(days, first_date, last_date) of the longest run of consecutive local days."""
+    best = (0, None, None)
+    start = previous = None
+    for day in sorted({local(x[0]).date() for x in listens}):
+        if previous is None or day - previous != timedelta(days=1):
+            start = day
+        previous = day
+        length = (day - start).days + 1
+        if length > best[0]:
+            best = (length, start, day)
+    return best
+
+
+def most_active_day(listens):
+    """(date, count); the earliest day wins a tie."""
+    counts = Counter(local(x[0]).date() for x in listens)
+    if not counts:
+        return None
+    return min(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+def new_artists(listens, year):
+    """Artists heard in `year` but never before. `listens` is the full history."""
+    start = date(year, 1, 1)
+    earlier = {_artist_key(x) for x in listens if local(x[0]).date() < start}
+    in_year = filter_year(listens, year)
+    all_keys = {_artist_key(x) for x in in_year} - {None}
+    new_keys = all_keys - earlier
+    new_listens = [x for x in in_year if _artist_key(x) in new_keys]
+    return {
+        "count": len(new_keys),
+        "artist_percent": 100 * len(new_keys) / len(all_keys) if all_keys else 0.0,
+        "listen_percent": 100 * len(new_listens) / len(in_year) if in_year else 0.0,
+        "top": top_artists(new_listens),
+        "has_earlier_data": bool(earlier),
+    }
+
+
+def _summary(listens):
+    return {**distinct_counts(listens), **listening_time(listens)}
+
+
+def build_report(raw_listens, year=None):
+    """All report figures for one year (or all time). None if there is no data."""
+    history, removed = dedupe(raw_listens)
+    if year is not None:
+        listens = filter_year(history, year)
+        removed = filter_year(removed, year)
+    else:
+        listens = history
+    if not listens:
+        return None
+    previous = filter_year(history, year - 1) if year is not None else []
+    first = listens[0]
+    return {
+        "year": year,
+        "summary": _summary(listens),
+        "duplicates_removed": len(removed),
+        "top_artists": top_artists(listens),
+        "top_albums": top_albums(listens),
+        "top_tracks": top_tracks(listens),
+        "per_month": per_month(listens),
+        "per_weekday": per_weekday(listens),
+        "per_hour": per_hour(listens),
+        "streak": longest_streak(listens),
+        "most_active_day": most_active_day(listens),
+        "first_listen": {"when": local(first[0]), "artist": first[1], "track": first[2]},
+        "new_artists": new_artists(history, year) if year is not None else None,
+        "previous": _summary(previous) if previous else None,
+    }

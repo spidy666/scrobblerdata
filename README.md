@@ -1,0 +1,50 @@
+# listen-wrapped
+
+Speichert deine ListenBrainz-Historie lokal in SQLite und erzeugt daraus ein
+Jahresrückblick als HTML.
+
+## Einrichtung (PowerShell)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+In `.env` den Benutzernamen prüfen (`LB_USER`). Optional das User-Token von
+<https://listenbrainz.org/settings/> als `LB_TOKEN` eintragen.
+
+`tzdata` wird unter Windows für die Zeitzone Europe/Berlin gebraucht.
+
+## Beispiele
+
+```powershell
+python listen_wrapped.py sync                 # laden bzw. aktualisieren
+python listen_wrapped.py sync --max-pages 1   # Test: nur eine Seite
+python listen_wrapped.py sync --full          # nach Nachimporten älterer Listens
+python listen_wrapped.py years                # Jahre mit Anzahl
+python listen_wrapped.py report --year 2012   # wrapped_2012.html
+python listen_wrapped.py report               # wrapped_all.html
+python listen_wrapped.py export --csv         # listens.csv
+python -m pytest                              # Tests
+```
+
+Der Sync kann jederzeit mit Strg+C abgebrochen werden; der nächste Aufruf macht
+weiter.
+
+## Wie gerechnet wird
+
+- Alle Auswertungen in Europe/Berlin.
+- Gleicher Künstler und Track innerhalb von 2 Sekunden zählt nur einmal, auch als längere Kette
+  (die Datenbank bleibt unverändert).
+- Hörzeit: Dauer aus dem Listen, sonst Tracklänge aus MusicBrainz (über die
+  ListenBrainz-Metadaten-API), sonst 3:30. Der Report nennt den geschätzten Anteil.
+- Namen werden ohne Groß-/Kleinschreibung verglichen; ein Album ist die
+  Kombination aus Künstler und Albumtitel.
+- „Neu entdeckt“: in keinem früheren Jahr der gespeicherten Daten gehört.
+- Vorjahresvergleich immer mit dem ganzen Vorjahr.
+- Ohne `--year` summiert das Monatsdiagramm alle Jahre je Kalendermonat.
+
+Die Diagramme laden Chart.js von einem CDN; ohne Internet zeigt der Report
+stattdessen Tabellen.

@@ -1,0 +1,6 @@
+requests
+python-dotenv
+# Windows has no system time zone database for zoneinfo.
+tzdata; sys_platform == "win32"
+# Tests only
+pytest
