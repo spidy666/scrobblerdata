@@ -27,6 +27,9 @@ li::before{content:counter(r);width:1.6em;font-weight:700;color:#a9a9b2;text-ali
 li div{flex:1;min-width:0;overflow-wrap:anywhere}
 li small{display:block}
 .chart{position:relative;height:220px}
+.songs summary{font-size:1rem;color:#f4f4f6;padding:6px 0}
+#card{display:block;width:100%;max-width:360px;height:auto;margin:0 auto;border-radius:14px}
+.button{display:block;text-align:center;background:#f4f4f6;color:#0f0f12;border-radius:99px;padding:12px;font-weight:700;text-decoration:none}
 details{margin-top:8px;color:#a9a9b2;font-size:.85rem}
 table{border-collapse:collapse;width:100%}
 td,th{text-align:right;padding:3px 6px;border-top:1px solid #2c2c30}
@@ -49,7 +52,7 @@ if (window.Chart) {
   }
 } else {
   document.querySelectorAll(".chart").forEach(e => e.remove());
-  document.querySelectorAll("details").forEach(e => e.open = true);
+  document.querySelectorAll("details:not(.songs)").forEach(e => e.open = true);
 }
 """
 
@@ -147,6 +150,86 @@ def _coverage(value):
     return f'<p class="muted">Bekannt für {percent(value)} der Listens (MusicBrainz).</p>'
 
 
+TYPES = {
+    "explorer": ("Entdecker", "{} deiner Künstler waren neu"),
+    "night_owl": ("Nachteule", "{} zwischen 22 und 5 Uhr"),
+    "early_bird": ("Frühaufsteher", "{} zwischen 5 und 9 Uhr"),
+    "weekend": ("Wochenendhörer", "{} am Samstag und Sonntag"),
+    "loyal_fan": ("Treuer Fan", "{} gingen an deinen Top-Künstler"),
+    "repeat": ("Dauerschleife", "{} gingen an deine Top-10-Tracks"),
+    "allrounder": ("Allrounder", "keine Gewohnheit sticht heraus"),
+}
+
+
+def _types(matches):
+    return _section("Dein Hörtyp", _tiles([
+        (TYPES[k][1].format(percent(v)) if v is not None else TYPES[k][1], TYPES[k][0], "")
+        for k, v in matches
+    ]))
+
+
+def _age(age):
+    return _section("Dein Hör-Alter", (
+        f'<div class="tile"><b>{age["age"]} Jahre</b><span>Deine meiste Musik stammt von '
+        f'{age["from"]}–{age["to"]}. Gerechnet, als wärst du damals 18 gewesen.</span></div>'
+        + _coverage(age["coverage_percent"])
+    ))
+
+
+def _artist_tracks(entries):
+    body = "".join(
+        f"<details{' open' if i == 0 else ''} class=\"songs\"><summary>{escape(artist)} "
+        f"({number(count)}×)</summary>{_ranking([(t, None, n) for t, n in tracks])}</details>"
+        for i, (artist, count, tracks) in enumerate(entries)
+    )
+    return _section("Top-Songs deiner Top-Künstler", body)
+
+
+def _card(data):
+    card = {
+        "title": f"Wrapped {data['year']}" if data["year"] else "Mein Wrapped",
+        "minutes": number(round(data["summary"]["total_ms"] / 60_000)),
+        "artists": [a for a, _ in data["top_artists"][:5]],
+        "tracks": [t for (t, _), _ in data["top_tracks"][:5]],
+        "type": TYPES[data["listener_types"][0][0]][0],
+        "file": f"wrapped_{data['year'] or 'all'}.png",
+    }
+    # "<" is escaped so that names cannot close the script element.
+    payload = json.dumps(card).replace("<", "\\u003c")
+    html = _section("Zum Teilen", (
+        '<canvas id="card" width="1080" height="1920" aria-label="Teilbare Karte"></canvas>'
+        '<p><a id="card-download" class="button">Als Bild speichern</a></p>'))
+    return html, f"<script>const CARD = {payload};{CARD_SCRIPT}</script>"
+
+
+CARD_SCRIPT = """
+(() => {
+  const canvas = document.getElementById("card"), g = canvas.getContext("2d");
+  const back = g.createLinearGradient(0, 0, 1080, 1920);
+  back.addColorStop(0, "#4a1d96"); back.addColorStop(.55, "#9d174d"); back.addColorStop(1, "#c2410c");
+  g.fillStyle = back; g.fillRect(0, 0, 1080, 1920);
+  function text(value, y, size, weight, alpha) {
+    g.font = `${weight} ${size}px system-ui, "Segoe UI", sans-serif`;
+    g.fillStyle = `rgba(255,255,255,${alpha})`;
+    let out = value;
+    while (g.measureText(out).width > 920 && out.length > 1) out = out.slice(0, -2) + "…";
+    g.fillText(out, 80, y);
+  }
+  text(CARD.title, 190, 96, 800, 1);
+  let y = 330;
+  for (const [heading, items] of [["Top-Künstler", CARD.artists], ["Top-Songs", CARD.tracks]]) {
+    text(heading, y, 44, 600, .75); y += 85;
+    items.forEach((item, i) => { text(`${i + 1}  ${item}`, y, 52, 700, 1); y += 84; });
+    y += 80;
+  }
+  text("Minuten gehört", 1650, 40, 600, .75); text(CARD.minutes, 1750, 90, 800, 1);
+  text(`Hörtyp: ${CARD.type}`, 1850, 44, 600, 1);
+  const link = document.getElementById("card-download");
+  link.href = canvas.toDataURL("image/png"); link.download = CARD.file;
+})();
+"""
+
+
 def render(data):
     year = data["year"]
     title = f"Dein Wrapped {year}" if year else "Dein Wrapped: die gesamte Zeit"
@@ -193,6 +276,11 @@ def render(data):
     if eras["counts"]:
         parts.insert(6 if genres["top"] else 5, _section(
             "Aus welchen Jahrzehnten", _ranking_plain(eras["counts"]) + _coverage(eras["coverage_percent"])))
+    extra = [_types(data["listener_types"])]
+    if data["listening_age"]:
+        extra.append(_age(data["listening_age"]))
+    parts[3:3] = [_artist_tracks(data["top_artist_tracks"])]  # right after the top artists
+    parts[2:2] = extra
     if data["favorite_track"]:
         parts.insert(2, _favorite(data["favorite_track"]))
 
@@ -217,11 +305,14 @@ def render(data):
         {"id": "weekdays", "labels": WEEKDAYS, "values": data["per_weekday"]},
         {"id": "clock", "labels": [f"{h:02d}" for h in range(24)], "values": data["per_hour"]},
     ]
+    card_html, card_script = _card(data)
+    parts.insert(len(parts) - 1, card_html)
+
     return (
         '<!doctype html>\n<html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{title}</title><style>{STYLE}</style></head><body><main>"
         + "\n".join(parts)
         + f'</main><script src="{CHART_JS}"></script>'
-        + f"<script>const CHARTS = {json.dumps(charts)};{SCRIPT}</script></body></html>\n"
+        + f"<script>const CHARTS = {json.dumps(charts)};{SCRIPT}</script>{card_script}</body></html>\n"
     )

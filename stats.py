@@ -13,6 +13,9 @@ TZ = ZoneInfo("Europe/Berlin")
 DEFAULT_DURATION_MS = 210_000  # 3:30
 DUPLICATE_WINDOW_SECONDS = 2
 TOP_N = 10
+AGE_WINDOW_YEARS = 5
+AGE_AT_FORMATIVE_MUSIC = 18
+AGE_MIN_LISTENS = 20
 
 
 def local(timestamp):
@@ -212,6 +215,65 @@ def decades(listens):
     }
 
 
+def listening_age(listens, reference_year):
+    """A playful age: as if you were 18 when your favourite era was released.
+
+    Takes the 5-year release window with the most listens (newest wins a tie).
+    None if too few listens have a known release year.
+    """
+    years = Counter(x[5] for x in listens if x[5])
+    known = sum(years.values())
+    if known < AGE_MIN_LISTENS:
+        return None
+    start = max(
+        # The window never reaches past the reference year.
+        range(
+            min(min(years), reference_year) - AGE_WINDOW_YEARS + 1,
+            min(max(years), reference_year - AGE_WINDOW_YEARS + 1) + 1,
+        ),
+        key=lambda s: (sum(years[y] for y in range(s, s + AGE_WINDOW_YEARS)), years[s + 2], s),
+    )
+    middle = start + AGE_WINDOW_YEARS // 2
+    return {
+        "age": reference_year - middle + AGE_AT_FORMATIVE_MUSIC,
+        "from": start,
+        "to": start + AGE_WINDOW_YEARS - 1,
+        "coverage_percent": 100 * known / len(listens),
+    }
+
+
+def top_artist_tracks(listens, artists=5, tracks=5):
+    """[(artist, listens, [(track, count)])] for the top artists."""
+    result = []
+    for name, count in top_artists(listens, artists):
+        own = [x for x in listens if _artist_key(x) == _norm(name)]
+        result.append((name, count, [(t, n) for (t, _), n in top_tracks(own, tracks)]))
+    return result
+
+
+def listener_types(listens, new=None):
+    """[(type id, percentage that triggered it)]; ("allrounder", None) if none apply."""
+    total = len(listens)
+    if not total:
+        return []
+    hours, weekdays = per_hour(listens), per_weekday(listens)
+
+    def share(number):
+        return 100 * number / total
+
+    rules = [
+        ("night_owl", share(sum(hours[22:]) + sum(hours[:5])), 25),
+        ("early_bird", share(sum(hours[5:9])), 25),
+        ("weekend", share(sum(weekdays[5:])), 40),
+        ("loyal_fan", share(sum(n for _, n in top_artists(listens, 1))), 20),
+        ("repeat", share(sum(n for _, n in top_tracks(listens, 10))), 30),
+    ]
+    if new and new["has_earlier_data"]:
+        rules.insert(0, ("explorer", new["artist_percent"], 50))
+    matches = [(name, value) for name, value, threshold in rules if value >= threshold]
+    return matches or [("allrounder", None)]
+
+
 def _summary(listens):
     return {**distinct_counts(listens), **listening_time(listens)}
 
@@ -228,6 +290,7 @@ def build_report(raw_listens, year=None):
         return None
     previous = filter_year(history, year - 1) if year is not None else []
     first = listens[0]
+    new = new_artists(history, year) if year is not None else None
     return {
         "year": year,
         "summary": _summary(listens),
@@ -245,6 +308,9 @@ def build_report(raw_listens, year=None):
         "streak": longest_streak(listens),
         "most_active_day": most_active_day(listens),
         "first_listen": {"when": local(first[0]), "artist": first[1], "track": first[2]},
-        "new_artists": new_artists(history, year) if year is not None else None,
+        "new_artists": new,
+        "listening_age": listening_age(listens, year or local(listens[-1][0]).year),
+        "top_artist_tracks": top_artist_tracks(listens),
+        "listener_types": listener_types(listens, new),
         "previous": _summary(previous) if previous else None,
     }

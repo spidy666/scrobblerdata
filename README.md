@@ -47,6 +47,12 @@ weiter.
 - Genres: bis zu drei offizielle MusicBrainz-Genres je Track (sonst die des
   Künstlers); ein Listen zählt für jedes davon.
 - Jahrzehnte: nach der Erstveröffentlichung der Aufnahme laut MusicBrainz.
+- Hör-Alter (Spielerei): Fünfjahresfenster der Erscheinungsjahre mit den meisten
+  Listens, gerechnet als wärst du in dessen Mitte 18 gewesen (Bezug: Report-Jahr);
+  erst ab 20 Listens mit bekanntem Jahr.
+- Hörtyp: Entdecker (ab 50 % neue Künstler), Nachteule (ab 25 % 22–5 Uhr),
+  Frühaufsteher (ab 25 % 5–9 Uhr), Wochenendhörer (ab 40 % Sa/So), Treuer Fan
+  (Top-Künstler ab 20 %), Dauerschleife (Top-10-Tracks ab 30 %), sonst Allrounder.
 - Ohne `--year` summiert das Monatsdiagramm alle Jahre je Kalendermonat.
 
 Die Diagramme laden Chart.js von einem CDN; ohne Internet zeigt der Report

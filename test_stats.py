@@ -124,3 +124,22 @@ def test_genres_and_decades_report_coverage(conn):
     listens = db.load_listens(conn)
     assert stats.top_genres(listens) == {"top": [("pop", 1), ("rock", 1)], "coverage_percent": 50}
     assert stats.decades(listens) == {"counts": [(1990, 1)], "coverage_percent": 50}
+
+
+def test_listening_age(conn):
+    for i in range(20):
+        add(conn, ts(2012, 1, 1, 12, i), mbid="x" if i < 15 else "y")
+    db.save_info(conn, {"x": {"release_year": 2005}, "y": {"release_year": 1980}})
+    age = stats.listening_age(db.load_listens(conn), 2012)
+    assert (age["from"], age["to"], age["age"]) == (2003, 2007, 25)
+    assert stats.listening_age(db.load_listens(conn)[:19], 2012) is None
+
+
+def test_top_artist_tracks_and_listener_types(conn):
+    for i in range(4):
+        add(conn, ts(2012, 1, 2, 23, i), artist="A", track="x" if i else "z")
+    listens = db.load_listens(conn)
+    assert stats.top_artist_tracks(listens) == [("A", 4, [("x", 3), ("z", 1)])]
+    types = dict(stats.listener_types(listens))
+    assert set(types) == {"night_owl", "loyal_fan", "repeat"}
+    assert stats.listener_types([]) == []
