@@ -3,6 +3,7 @@
 import json
 from html import escape
 
+import extras
 import story
 
 CHART_JS = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
@@ -90,12 +91,19 @@ def _tiles(items):
     return f'<div class="grid">{cells}</div>'
 
 
-def _ranking(entries):
+def _cover(url):
+    if not url:
+        return '<span class="cover"></span>'
+    return f'<img class="cover" src="{escape(url)}" alt="" loading="lazy">'
+
+
+def _ranking(entries, covers=None):
     """entries: [(title, subtitle or None, count)]"""
+    images = [_cover(u) for u in covers] if covers else [""] * len(entries)
     rows = "".join(
-        f"<li><div>{escape(title)}{f'<small>{escape(sub)}</small>' if sub else ''}</div>"
+        f"<li>{image}<div>{escape(title)}{f'<small>{escape(sub)}</small>' if sub else ''}</div>"
         f"<span>{number(count)}×</span></li>"
-        for title, sub, count in entries
+        for (title, sub, count), image in zip(entries, images)
     )
     return f"<ol>{rows}</ol>" if rows else '<p class="muted">Keine Daten.</p>'
 
@@ -195,6 +203,7 @@ def _card(data):
         "tracks": [t for (t, _), _ in data["top_tracks"][:5]],
         "type": TYPES[data["listener_types"][0][0]][0],
         "file": f"wrapped_{data['year'] or 'all'}.png",
+        "covers": [u for u in data["album_covers"] if u][:4],
     }
     # "<" is escaped so that names cannot close the script element.
     payload = json.dumps(card).replace("<", "\\u003c")
@@ -227,7 +236,16 @@ CARD_SCRIPT = """
   text("Minuten gehört", 1650, 40, 600, .75); text(CARD.minutes, 1750, 90, 800, 1);
   text(`Hörtyp: ${CARD.type}`, 1850, 44, 600, 1);
   const link = document.getElementById("card-download");
-  link.href = canvas.toDataURL("image/png"); link.download = CARD.file;
+  link.download = CARD.file;
+  const save = () => { link.href = canvas.toDataURL("image/png"); };
+  save();
+  // Covers arrive later; CORS mode keeps the canvas exportable.
+  CARD.covers.forEach((url, i) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => { g.drawImage(image, 80 + i * 235, 1360, 215, 215); save(); };
+    image.src = url;
+  });
 })();
 """
 
@@ -287,7 +305,7 @@ def render(data):
             ("Tracks", number(summary["tracks"]), ""),
         ])),
         _section("Top-Künstler", _ranking([(a, None, c) for a, c in data["top_artists"]])),
-        _section("Top-Alben", _ranking([(t, a, c) for (t, a), c in data["top_albums"]])),
+        _section("Top-Alben", _ranking([(t, a, c) for (t, a), c in data["top_albums"]], data["album_covers"])),
         _section("Top-Tracks", _ranking([(t, a, c) for (t, a), c in data["top_tracks"]])),
         _section("Top-Künstler pro Monat" + ("" if year else " (alle Jahre summiert)"), "<table>" + "".join(
             f"<tr><td>{MONTHS[m - 1]}</td><td>{escape(a)}</td><td>{number(c)}×</td></tr>"
@@ -343,14 +361,16 @@ def render(data):
         {"id": "weekdays", "labels": WEEKDAYS, "values": data["per_weekday"]},
         {"id": "clock", "labels": [f"{h:02d}" for h in range(24)], "values": data["per_hour"]},
     ]
+    parts[len(parts) - 1:len(parts) - 1] = extras.sections(data)
+
     card_html, card_script = _card(data)
     parts.insert(len(parts) - 1, card_html)
 
     return (
         '<!doctype html>\n<html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{title}</title><style>{STYLE}{story.STYLE}</style></head><body><main>"
+        f"<title>{title}</title><style>{STYLE}{extras.STYLE}{story.STYLE}</style></head><body><main>"
         + "\n".join(parts)
         + f'</main>{story.overlay(_story_slides(data))}<script src="{CHART_JS}"></script>'
-        + f"<script>const CHARTS = {json.dumps(charts)};{SCRIPT}</script>{card_script}<script>{story.SCRIPT}</script></body></html>\n"
+        + f"<script>const CHARTS = {json.dumps(charts)};{SCRIPT}</script>{card_script}<script>{story.SCRIPT}</script>{extras.script(data)}</body></html>\n"
     )

@@ -5,6 +5,8 @@ import time
 import requests
 
 API_ROOT = "https://api.listenbrainz.org/1"
+MUSICBRAINZ_ARTISTS = "https://musicbrainz.org/ws/2/artist"
+ARTIST_BATCH_SIZE = 50
 PAGE_SIZE = 1000
 METADATA_BATCH_SIZE = 50
 MAX_RETRIES = 6
@@ -40,15 +42,35 @@ class ListenBrainzClient:
 
         Uses ListenBrainz's metadata endpoint, which serves MusicBrainz data.
         """
-        params = {"recording_mbids": ",".join(mbids), "inc": "artist tag"}
+        params = {"recording_mbids": ",".join(mbids), "inc": "artist tag release"}
         data = self._get(f"{API_ROOT}/metadata/recording/", params)
         return {mbid: parse_recording_info(data.get(mbid) or {}) for mbid in mbids}
 
-    def _get(self, url, params):
+    def get_artist_info(self, mbids):
+        """Return {artist_mbid: (country, listeners)} for up to ARTIST_BATCH_SIZE artists."""
+        listeners = self._get(f"{API_ROOT}/popularity/artist", None, json={"artist_mbids": mbids})
+        listeners = {x["artist_mbid"]: x.get("total_user_count") for x in listeners}
+        # MusicBrainz allows one request per second and must not see the LB token.
+        self.sleep(1.1)
+        found = self._get(
+            MUSICBRAINZ_ARTISTS,
+            {"query": " OR ".join(f"arid:{m}" for m in mbids), "fmt": "json", "limit": len(mbids)},
+            headers={"Authorization": None},
+        )
+        countries = {x["id"]: _country(x) for x in found.get("artists", [])}
+        return {m: (countries.get(m), listeners.get(m)) for m in mbids}
+
+    def _get(self, url, params, json=None, headers=None):
+        """GET, or POST if a JSON body is given."""
         for attempt in range(MAX_RETRIES + 1):
             backoff = min(2 ** attempt, 60)
             try:
-                response = self.session.get(url, params=params, timeout=TIMEOUT_SECONDS)
+                if json is None:
+                    response = self.session.get(
+                        url, params=params, headers=headers, timeout=TIMEOUT_SECONDS
+                    )
+                else:
+                    response = self.session.post(url, json=json, timeout=TIMEOUT_SECONDS)
             except (requests.ConnectionError, requests.Timeout) as exc:
                 reason = type(exc).__name__
             else:
@@ -77,12 +99,31 @@ def parse_recording_info(entry):
     recording = entry.get("recording") or {}
     tags = entry.get("tag") or {}
     year = str(recording.get("first_release_date") or "")[:4]
+    artists = (entry.get("artist") or {}).get("artists") or [{}]
+    release = entry.get("release") or {}
+    cover = None
+    if release.get("caa_id") and release.get("caa_release_mbid"):
+        cover = (
+            "https://coverartarchive.org/release/"
+            f"{release['caa_release_mbid']}/{release['caa_id']}-250.jpg"
+        )
     return {
+        "artist_mbid": artists[0].get("artist_mbid"),
+        "release_name": release.get("name"),
+        "cover_url": cover,
         "length_ms": recording.get("length") or None,
         "release_year": int(year) if year.isdigit() else None,
         # Recording genres first; fall back to the artist's genres.
         "genres": _genres(tags.get("recording")) or _genres(tags.get("artist")),
     }
+
+
+def _country(artist):
+    """The artist's area name if it is a country, else None."""
+    area = artist.get("area") or {}
+    if area.get("type") == "Country":
+        return area.get("name")
+    return artist.get("country")  # ISO code as a fallback
 
 
 def _genres(tags, limit=3):

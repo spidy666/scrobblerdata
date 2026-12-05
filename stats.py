@@ -1,7 +1,8 @@
 """Pure statistics functions.
 
 A "listen" is a tuple (listened_at, artist, track, release, duration_ms,
-release_year, genres) with a UTC Unix timestamp; all functions expect lists sorted by listened_at.
+release_year, genres, artist_mbid, cover_url, country, artist_listeners) with a
+UTC Unix timestamp; all functions expect lists sorted by listened_at.
 Names are compared case-insensitively and shown in their most common spelling.
 """
 
@@ -274,6 +275,80 @@ def listener_types(listens, new=None):
     return matches or [("allrounder", None)]
 
 
+def day_counts(listens):
+    """{local date: listens}"""
+    return dict(Counter(local(x[0]).date() for x in listens))
+
+
+def milestones(listens):
+    """[(number, date, artist, track)] for the 1st, 100th, 500th and each 1000th listen."""
+    numbers = [1, 100, 500, *range(1000, len(listens) + 1, 1000)]
+    return [
+        (n, local(listens[n - 1][0]).date(), listens[n - 1][1], listens[n - 1][2])
+        for n in numbers
+        if n <= len(listens)
+    ]
+
+
+def mainstream(listens, artists=20):
+    """How widely heard your artists are among ListenBrainz users."""
+    known = sorted(x[10] for x in listens if x[10] is not None)
+    if not known:
+        return None
+    listeners = {_artist_key(x): x[10] for x in listens if x[10] is not None}
+    ranked = [
+        (name, listeners[_norm(name)])
+        for name, _ in top_artists(listens, artists)
+        if _norm(name) in listeners
+    ]
+    return {
+        "median_listeners": known[len(known) // 2],  # weighted by your listens
+        "most_popular": max(ranked, key=lambda r: r[1], default=None),
+        "most_obscure": min(ranked, key=lambda r: r[1], default=None),
+        "coverage_percent": 100 * len(known) / len(listens),
+    }
+
+
+def countries(listens, n=TOP_N):
+    counts = Counter(x[9] for x in listens if x[9])
+    known = sum(counts.values())
+    return {
+        "top": sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n],
+        "coverage_percent": 100 * known / len(listens) if listens else 0.0,
+    }
+
+
+def genre_trend(listens, by_year, n=5):
+    """Share of listens (with known genre) per period for the top genres.
+
+    Periods are years (by_year) or months; empty periods are left out.
+    """
+    names = [genre for genre, _ in top_genres(listens, n)["top"]]
+    periods = defaultdict(list)
+    for x in listens:
+        if x[6]:
+            when = local(x[0])
+            periods[when.year if by_year else when.month].append(x)
+    keys = sorted(periods)
+    return {
+        "periods": keys,
+        "series": [
+            (g, [round(100 * sum(g in x[6] for x in periods[k]) / len(periods[k]), 1) for k in keys])
+            for g in names
+        ],
+    }
+
+
+def album_covers(listens, albums):
+    """Cover URL (or None) for each entry of top_albums()."""
+    found = {}
+    for x in listens:
+        key = _album_key(x)
+        if key and x[8]:
+            found.setdefault(key, x[8])
+    return [found.get((_norm(artist), _norm(album))) for (album, artist), _ in albums]
+
+
 def _summary(listens):
     return {**distinct_counts(listens), **listening_time(listens)}
 
@@ -303,6 +378,12 @@ def build_report(raw_listens, year=None):
         "genres": top_genres(listens),
         "decades": decades(listens),
         "per_month": per_month(listens),
+        "day_counts": day_counts(listens),
+        "milestones": milestones(listens),
+        "mainstream": mainstream(listens),
+        "countries": countries(listens),
+        "genre_trend": genre_trend(listens, by_year=year is None),
+        "album_covers": album_covers(listens, top_albums(listens)),
         "per_weekday": per_weekday(listens),
         "per_hour": per_hour(listens),
         "streak": longest_streak(listens),

@@ -143,3 +143,28 @@ def test_top_artist_tracks_and_listener_types(conn):
     types = dict(stats.listener_types(listens))
     assert set(types) == {"night_owl", "loyal_fan", "repeat"}
     assert stats.listener_types([]) == []
+
+
+def test_milestones_and_day_counts(conn):
+    for i in range(101):
+        add(conn, ts(2012, 1, 1, 12) + i * 60, track=f"n{i + 1}")
+    listens = db.load_listens(conn)
+    assert [(m[0], m[3]) for m in stats.milestones(listens)] == [(1, "n1"), (100, "n100")]
+    assert stats.day_counts(listens) == {date(2012, 1, 1): 101}
+
+
+def test_artist_data_covers_and_genre_trend(conn):
+    add(conn, ts(2012, 1, 1, 10), artist="A", release="R", mbid="x")
+    add(conn, ts(2012, 2, 1, 10), artist="B", release="Other", mbid="y")
+    db.save_info(conn, {
+        "x": {"genres": ["rock"], "artist_mbid": "a", "release_name": "r", "cover_url": "u"},
+        "y": {"genres": ["pop"], "artist_mbid": "b", "release_name": "R", "cover_url": "v"},
+    })
+    db.save_artists(conn, {"a": ("Germany", 10), "b": (None, 500)})
+    listens = db.load_listens(conn)
+    assert stats.countries(listens) == {"top": [("Germany", 1)], "coverage_percent": 50}
+    popular = stats.mainstream(listens)
+    assert popular["most_popular"] == ("B", 500) and popular["most_obscure"] == ("A", 10)
+    assert stats.album_covers(listens, [(("R", "A"), 1), (("Other", "B"), 1)]) == ["u", None]
+    trend = stats.genre_trend(listens, by_year=False)
+    assert trend == {"periods": [1, 2], "series": [("pop", [0, 100]), ("rock", [100, 0])]}

@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS recording_info (  -- cache of MusicBrainz data
     release_year   INTEGER,
     genres         TEXT      -- JSON list
 );
+CREATE TABLE IF NOT EXISTS recording_links (
+    recording_mbid TEXT PRIMARY KEY,
+    artist_mbid    TEXT,     -- first credited artist
+    release_name   TEXT,     -- release the cover belongs to
+    cover_url      TEXT
+);
+CREATE TABLE IF NOT EXISTS artist_info (
+    artist_mbid TEXT PRIMARY KEY,
+    country     TEXT,        -- English area name from MusicBrainz
+    listeners   INTEGER      -- ListenBrainz users who played the artist
+);
 """
 
 
@@ -112,7 +123,7 @@ def mbids_without_info(conn):
     rows = conn.execute(
         "SELECT DISTINCT recording_mbid FROM listens "
         "WHERE recording_mbid IS NOT NULL "
-        "AND recording_mbid NOT IN (SELECT recording_mbid FROM recording_info)"
+        "AND recording_mbid NOT IN (SELECT recording_mbid FROM recording_links)"
     )
     return [row[0] for row in rows]
 
@@ -127,21 +138,55 @@ def save_info(conn, infos):
                 for mbid, i in infos.items()
             ],
         )
+    _save_links(conn, infos)
+
+
+def _save_links(conn, infos):
+    with conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO recording_links VALUES (?, ?, ?, ?)",
+            [
+                (mbid, i.get("artist_mbid"), i.get("release_name"), i.get("cover_url"))
+                for mbid, i in infos.items()
+            ],
+        )
+
+
+def artists_without_info(conn):
+    rows = conn.execute(
+        "SELECT DISTINCT artist_mbid FROM recording_links WHERE artist_mbid IS NOT NULL "
+        "AND artist_mbid NOT IN (SELECT artist_mbid FROM artist_info)"
+    )
+    return [row[0] for row in rows]
+
+
+def save_artists(conn, artists):
+    """Store {artist_mbid: (country, listeners)}."""
+    with conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO artist_info VALUES (?, ?, ?)",
+            [(mbid, country, listeners) for mbid, (country, listeners) in artists.items()],
+        )
 
 
 def load_listens(conn):
     """All listens, oldest first, with the best known duration.
 
     Returns tuples (listened_at, artist, track, release, duration_ms,
-    release_year, genres).
+    release_year, genres, artist_mbid, cover_url, country, artist_listeners).
+    The cover is only used if its release title matches the listen's album.
     """
     rows = conn.execute(
         "SELECT l.listened_at, l.artist_name, l.track_name, l.release_name, "
-        "       COALESCE(l.duration_ms, r.length_ms), r.release_year, r.genres "
+        "       COALESCE(l.duration_ms, r.length_ms), r.release_year, r.genres, k.artist_mbid, "
+        "       CASE WHEN LOWER(k.release_name) = LOWER(l.release_name) THEN k.cover_url END, "
+        "       a.country, a.listeners "
         "FROM listens l LEFT JOIN recording_info r USING (recording_mbid) "
+        "LEFT JOIN recording_links k USING (recording_mbid) "
+        "LEFT JOIN artist_info a ON a.artist_mbid = k.artist_mbid "
         "ORDER BY l.listened_at, l.artist_name, l.track_name"
     )
-    return [row[:6] + (tuple(json.loads(row[6] or "[]")),) for row in rows]
+    return [row[:6] + (tuple(json.loads(row[6] or "[]")),) + row[7:] for row in rows]
 
 
 def export_csv(conn, path):

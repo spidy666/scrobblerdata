@@ -87,6 +87,15 @@ def fetch_info(conn, client, log=print):
         log(f"Metadaten: {min(start + size, len(missing))}/{len(missing)}")
 
 
+def fetch_artists(conn, client, log=print):
+    """Look up country and listener count for new artists."""
+    missing = db.artists_without_info(conn)
+    size = api.ARTIST_BATCH_SIZE
+    for start in range(0, len(missing), size):
+        db.save_artists(conn, client.get_artist_info(missing[start : start + size]))
+        log(f"Künstlerdaten: {min(start + size, len(missing))}/{len(missing)}")
+
+
 def _day(timestamp):
     return datetime.fromtimestamp(timestamp, stats.TZ).strftime("%d.%m.%Y")
 
@@ -100,6 +109,7 @@ def cmd_sync(args):
     try:
         sync(conn, client, max_pages=args.max_pages, full=args.full)
         fetch_info(conn, client)
+        fetch_artists(conn, client)
     except KeyboardInterrupt:
         print("\nAbgebrochen. Erneuter Aufruf setzt den Sync fort.")
         sys.exit(130)

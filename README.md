@@ -56,7 +56,12 @@ links zurück (am Rechner: Pfeiltasten, Esc schließt).
 - Hörtyp: Entdecker (ab 50 % neue Künstler), Nachteule (ab 25 % 22–5 Uhr),
   Frühaufsteher (ab 25 % 5–9 Uhr), Wochenendhörer (ab 40 % Sa/So), Treuer Fan
   (Top-Künstler ab 20 %), Dauerschleife (Top-10-Tracks ab 30 %), sonst Allrounder.
+- Mainstream-Wert: Median der ListenBrainz-Hörerzahl des Künstlers über deine
+  Listens. Herkunftsland: erster genannter Künstler laut MusicBrainz.
+- Cover nur, wenn der Albumtitel zur Veröffentlichung bei MusicBrainz passt.
+- Meilensteine zählen innerhalb des Report-Zeitraums.
 - Ohne `--year` summiert das Monatsdiagramm alle Jahre je Kalendermonat.
 
+Albumcover werden beim Öffnen vom Cover Art Archive (archive.org) geladen.
 Die Diagramme laden Chart.js von einem CDN; ohne Internet zeigt der Report
 stattdessen Tabellen.
