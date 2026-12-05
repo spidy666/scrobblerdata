@@ -1,6 +1,7 @@
 """SQLite storage for listens."""
 
 import csv
+import json
 import sqlite3
 
 COLUMNS = (
@@ -27,9 +28,11 @@ CREATE TABLE IF NOT EXISTS listens (
     UNIQUE (listened_at, artist_name, track_name)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS recording_lengths (
+CREATE TABLE IF NOT EXISTS recording_info (  -- cache of MusicBrainz data
     recording_mbid TEXT PRIMARY KEY,
-    length_ms      INTEGER  -- NULL: looked up, but MusicBrainz has no length
+    length_ms      INTEGER,  -- NULL: MusicBrainz has no value
+    release_year   INTEGER,
+    genres         TEXT      -- JSON list
 );
 """
 
@@ -104,33 +107,41 @@ def set_meta(conn, key, value):
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
 
 
-def mbids_without_length(conn):
+def mbids_without_info(conn):
     """Recording MBIDs that have not been looked up yet."""
     rows = conn.execute(
         "SELECT DISTINCT recording_mbid FROM listens "
-        "WHERE recording_mbid IS NOT NULL AND duration_ms IS NULL "
-        "AND recording_mbid NOT IN (SELECT recording_mbid FROM recording_lengths)"
+        "WHERE recording_mbid IS NOT NULL "
+        "AND recording_mbid NOT IN (SELECT recording_mbid FROM recording_info)"
     )
     return [row[0] for row in rows]
 
 
-def save_lengths(conn, lengths):
-    """Store a mapping of recording MBID to length in ms (or None)."""
+def save_info(conn, infos):
+    """Store {mbid: {"length_ms": .., "release_year": .., "genres": [..]}}."""
     with conn:
-        conn.executemany("INSERT OR REPLACE INTO recording_lengths VALUES (?, ?)", lengths.items())
+        conn.executemany(
+            "INSERT OR REPLACE INTO recording_info VALUES (?, ?, ?, ?)",
+            [
+                (mbid, i.get("length_ms"), i.get("release_year"), json.dumps(i.get("genres") or []))
+                for mbid, i in infos.items()
+            ],
+        )
 
 
 def load_listens(conn):
     """All listens, oldest first, with the best known duration.
 
-    Returns tuples (listened_at, artist, track, release, duration_ms).
+    Returns tuples (listened_at, artist, track, release, duration_ms,
+    release_year, genres).
     """
-    return conn.execute(
+    rows = conn.execute(
         "SELECT l.listened_at, l.artist_name, l.track_name, l.release_name, "
-        "       COALESCE(l.duration_ms, r.length_ms) "
-        "FROM listens l LEFT JOIN recording_lengths r USING (recording_mbid) "
+        "       COALESCE(l.duration_ms, r.length_ms), r.release_year, r.genres "
+        "FROM listens l LEFT JOIN recording_info r USING (recording_mbid) "
         "ORDER BY l.listened_at, l.artist_name, l.track_name"
-    ).fetchall()
+    )
+    return [row[:6] + (tuple(json.loads(row[6] or "[]")),) for row in rows]
 
 
 def export_csv(conn, path):

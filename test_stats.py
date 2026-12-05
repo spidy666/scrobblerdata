@@ -88,7 +88,7 @@ def test_listening_time_prefers_own_duration_then_musicbrainz(conn):
     add(conn, ts(2012, 1, 1, 2), mbid="y")
     add(conn, ts(2012, 1, 1, 3), mbid="unknown")
     add(conn, ts(2012, 1, 1, 4))
-    db.save_lengths(conn, {"x": 1, "y": 200_000, "unknown": None})
+    db.save_info(conn, {"x": {"length_ms": 1}, "y": {"length_ms": 200_000}, "unknown": {}})
     result = stats.listening_time(db.load_listens(conn))
     assert result["total_ms"] == 100_000 + 200_000 + 2 * stats.DEFAULT_DURATION_MS
     assert result["estimated_percent"] == 50
@@ -102,3 +102,25 @@ def test_previous_year_and_all_time(conn):
     assert stats.build_report(listens, 2011)["previous"] is None
     assert stats.build_report(listens)["summary"]["listens"] == 2
     assert stats.build_report(listens, 1999) is None
+
+
+def test_monthly_top_artist_and_favorite_track(conn):
+    add(conn, ts(2012, 1, 1, 10), artist="A", track="x")
+    add(conn, ts(2012, 3, 5, 10), artist="B", track="y")
+    add(conn, ts(2012, 3, 5, 11), artist="B", track="y")
+    add(conn, ts(2012, 3, 6, 11), artist="B", track="y")
+    listens = db.load_listens(conn)
+    assert stats.monthly_top_artists(listens) == [(1, "A", 1), (3, "B", 3)]
+    favorite = stats.favorite_track(listens)
+    assert (favorite["track"], favorite["count"]) == ("y", 3)
+    assert favorite["first"] == favorite["best_day"] == date(2012, 3, 5)
+    assert favorite["best_day_count"] == 2
+
+
+def test_genres_and_decades_report_coverage(conn):
+    add(conn, ts(2012, 1, 1, 10), mbid="x")
+    add(conn, ts(2012, 1, 2, 10))
+    db.save_info(conn, {"x": {"release_year": 1999, "genres": ["rock", "pop"]}})
+    listens = db.load_listens(conn)
+    assert stats.top_genres(listens) == {"top": [("pop", 1), ("rock", 1)], "coverage_percent": 50}
+    assert stats.decades(listens) == {"counts": [(1990, 1)], "coverage_percent": 50}

@@ -78,13 +78,13 @@ def sync(conn, client, max_pages=None, full=False, log=print):
         log(f"--max-pages {max_pages} erreicht. Erneuter Aufruf macht hier weiter.")
 
 
-def fetch_lengths(conn, client, log=print):
-    """Look up track lengths for recordings that have no duration yet."""
-    missing = db.mbids_without_length(conn)
+def fetch_info(conn, client, log=print):
+    """Look up length, release year and genres for new recordings."""
+    missing = db.mbids_without_info(conn)
     size = api.METADATA_BATCH_SIZE
     for start in range(0, len(missing), size):
-        db.save_lengths(conn, client.get_recording_lengths(missing[start : start + size]))
-        log(f"Tracklängen: {min(start + size, len(missing))}/{len(missing)}")
+        db.save_info(conn, client.get_recording_info(missing[start : start + size]))
+        log(f"Metadaten: {min(start + size, len(missing))}/{len(missing)}")
 
 
 def _day(timestamp):
@@ -99,7 +99,7 @@ def cmd_sync(args):
     conn = db.connect(DB_PATH)
     try:
         sync(conn, client, max_pages=args.max_pages, full=args.full)
-        fetch_lengths(conn, client)
+        fetch_info(conn, client)
     except KeyboardInterrupt:
         print("\nAbgebrochen. Erneuter Aufruf setzt den Sync fort.")
         sys.exit(130)

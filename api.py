@@ -35,13 +35,14 @@ class ListenBrainzClient:
         url = f"{API_ROOT}/user/{requests.utils.quote(self.user, safe='')}/listens"
         return self._get(url, params)["payload"]["listens"]
 
-    def get_recording_lengths(self, mbids):
-        """Return {mbid: length_ms or None} for up to METADATA_BATCH_SIZE recordings.
+    def get_recording_info(self, mbids):
+        """Return {mbid: info} for up to METADATA_BATCH_SIZE recordings.
 
         Uses ListenBrainz's metadata endpoint, which serves MusicBrainz data.
         """
-        data = self._get(f"{API_ROOT}/metadata/recording/", {"recording_mbids": ",".join(mbids)})
-        return {m: ((data.get(m) or {}).get("recording") or {}).get("length") or None for m in mbids}
+        params = {"recording_mbids": ",".join(mbids), "inc": "artist tag"}
+        data = self._get(f"{API_ROOT}/metadata/recording/", params)
+        return {mbid: parse_recording_info(data.get(mbid) or {}) for mbid in mbids}
 
     def _get(self, url, params):
         for attempt in range(MAX_RETRIES + 1):
@@ -70,6 +71,25 @@ class ListenBrainzClient:
             wait = _header_int(headers, "X-RateLimit-Reset-In", 1) + 1
             self.log(f"  Rate-Limit erreicht, warte {wait}s")
             self.sleep(wait)
+
+
+def parse_recording_info(entry):
+    recording = entry.get("recording") or {}
+    tags = entry.get("tag") or {}
+    year = str(recording.get("first_release_date") or "")[:4]
+    return {
+        "length_ms": recording.get("length") or None,
+        "release_year": int(year) if year.isdigit() else None,
+        # Recording genres first; fall back to the artist's genres.
+        "genres": _genres(tags.get("recording")) or _genres(tags.get("artist")),
+    }
+
+
+def _genres(tags, limit=3):
+    """The most voted tags that are official MusicBrainz genres."""
+    found = [t for t in tags or [] if t.get("genre_mbid") and t.get("count", 0) > 0]
+    found.sort(key=lambda t: (-t["count"], t["tag"]))
+    return list(dict.fromkeys(t["tag"] for t in found))[:limit]
 
 
 def _header_int(headers, name, default):

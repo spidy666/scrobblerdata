@@ -44,6 +44,9 @@ weiter.
   Kombination aus Künstler und Albumtitel.
 - „Neu entdeckt“: in keinem früheren Jahr der gespeicherten Daten gehört.
 - Vorjahresvergleich immer mit dem ganzen Vorjahr.
+- Genres: bis zu drei offizielle MusicBrainz-Genres je Track (sonst die des
+  Künstlers); ein Listen zählt für jedes davon.
+- Jahrzehnte: nach der Erstveröffentlichung der Aufnahme laut MusicBrainz.
 - Ohne `--year` summiert das Monatsdiagramm alle Jahre je Kalendermonat.
 
 Die Diagramme laden Chart.js von einem CDN; ohne Internet zeigt der Report

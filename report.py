@@ -95,6 +95,12 @@ def _ranking(entries):
     return f"<ol>{rows}</ol>" if rows else '<p class="muted">Keine Daten.</p>'
 
 
+def _ranking_plain(counts):
+    """Chronological decade table."""
+    rows = "".join(f"<tr><td>{d}er</td><td>{number(c)}×</td></tr>" for d, c in counts)
+    return f"<table>{rows}</table>"
+
+
 def _chart(chart_id, title, labels, values):
     rows = "".join(f"<tr><td>{label}</td><td>{number(v)}</td></tr>" for label, v in zip(labels, values))
     return _section(
@@ -126,6 +132,21 @@ def _comparison(data):
     )
 
 
+def _favorite(fav):
+    return _section("Dein Lieblingssong", (
+        f"<p><b>{escape(fav['track'])}</b><br><span class=\"muted\">{escape(fav['artist'])}</span></p>"
+        + _tiles([
+            ("Gehört", f"{number(fav['count'])}×", ""),
+            ("Zum ersten Mal", day(fav["first"]), "in diesem Zeitraum"),
+            ("Am häufigsten", day(fav["best_day"]), f"{number(fav['best_day_count'])}× an diesem Tag"),
+        ])
+    ))
+
+
+def _coverage(value):
+    return f'<p class="muted">Bekannt für {percent(value)} der Listens (MusicBrainz).</p>'
+
+
 def render(data):
     year = data["year"]
     title = f"Dein Wrapped {year}" if year else "Dein Wrapped: die gesamte Zeit"
@@ -138,8 +159,8 @@ def render(data):
         f"<header><h1>{title}</h1></header>",
         _section("Überblick", _tiles([
             ("Listens", number(summary["listens"]), ""),
-            ("Hörzeit (geschätzt)", hours(summary["total_ms"]),
-             f"{percent(summary['estimated_percent'])} der Listens mit 3:30 geschätzt"),
+            ("Minuten gehört", number(round(summary["total_ms"] / 60_000)),
+             f"{hours(summary['total_ms'])}, {percent(summary['estimated_percent'])} der Listens mit 3:30 geschätzt"),
             ("Künstler", number(summary["artists"]), ""),
             ("Alben", number(summary["albums"]), ""),
             ("Tracks", number(summary["tracks"]), ""),
@@ -147,6 +168,9 @@ def render(data):
         _section("Top-Künstler", _ranking([(a, None, c) for a, c in data["top_artists"]])),
         _section("Top-Alben", _ranking([(t, a, c) for (t, a), c in data["top_albums"]])),
         _section("Top-Tracks", _ranking([(t, a, c) for (t, a), c in data["top_tracks"]])),
+        _section("Top-Künstler pro Monat" + ("" if year else " (alle Jahre summiert)"), "<table>" + "".join(
+            f"<tr><td>{MONTHS[m - 1]}</td><td>{escape(a)}</td><td>{number(c)}×</td></tr>"
+            for m, a, c in data["monthly_top_artists"]) + "</table>"),
         _chart("months", "Listens pro Monat" + ("" if year else " (alle Jahre summiert)"),
                MONTHS, data["per_month"]),
         _chart("weekdays", "Wochentage", WEEKDAYS, data["per_weekday"]),
@@ -161,6 +185,16 @@ def render(data):
             f"<b>{escape(first['track'])}</b> von {escape(first['artist'])}</p>"
         )),
     ]
+
+    genres, eras = data["genres"], data["decades"]
+    if genres["top"]:
+        parts.insert(5, _section("Top-Genres", _ranking([(g, None, c) for g, c in genres["top"]])
+                                 + _coverage(genres["coverage_percent"])))
+    if eras["counts"]:
+        parts.insert(6 if genres["top"] else 5, _section(
+            "Aus welchen Jahrzehnten", _ranking_plain(eras["counts"]) + _coverage(eras["coverage_percent"])))
+    if data["favorite_track"]:
+        parts.insert(2, _favorite(data["favorite_track"]))
 
     new = data["new_artists"]
     if new:

@@ -1,7 +1,7 @@
 """Pure statistics functions.
 
-A "listen" is a tuple (listened_at, artist, track, release, duration_ms) with a
-UTC Unix timestamp; all functions expect lists sorted by listened_at.
+A "listen" is a tuple (listened_at, artist, track, release, duration_ms,
+release_year, genres) with a UTC Unix timestamp; all functions expect lists sorted by listened_at.
 Names are compared case-insensitively and shown in their most common spelling.
 """
 
@@ -162,6 +162,56 @@ def new_artists(listens, year):
     }
 
 
+def monthly_top_artists(listens):
+    """[(year-independent month 1-12, artist, count)] for months with listens."""
+    months = defaultdict(list)
+    for listen in listens:
+        months[local(listen[0]).month].append(listen)
+    result = []
+    for month in sorted(months):
+        top = top_artists(months[month], 1)
+        if top:
+            result.append((month, *top[0]))
+    return result
+
+
+def favorite_track(listens):
+    """Details about the most played track, or None."""
+    top = top_tracks(listens, 1)
+    if not top:
+        return None
+    (track, artist), count = top[0]
+    key = (_norm(artist), _norm(track))
+    plays = [x for x in listens if _track_key(x) == key]
+    best_day, best_count = most_active_day(plays)
+    return {
+        "track": track,
+        "artist": artist,
+        "count": count,
+        "first": local(plays[0][0]).date(),
+        "best_day": best_day,
+        "best_day_count": best_count,
+    }
+
+
+def top_genres(listens, n=TOP_N):
+    """Each listen counts once for every genre of its recording."""
+    counts = Counter(genre for x in listens for genre in x[6])
+    known = sum(1 for x in listens if x[6])
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:n]
+    return {"top": ranked, "coverage_percent": 100 * known / len(listens) if listens else 0.0}
+
+
+def decades(listens):
+    """Listens per release decade, oldest decade first."""
+    counts = Counter(x[5] // 10 * 10 for x in listens if x[5])
+    known = sum(counts.values())
+    return {
+        "counts": sorted(counts.items()),
+        "coverage_percent": 100 * known / len(listens) if listens else 0.0,
+    }
+
+
 def _summary(listens):
     return {**distinct_counts(listens), **listening_time(listens)}
 
@@ -185,6 +235,10 @@ def build_report(raw_listens, year=None):
         "top_artists": top_artists(listens),
         "top_albums": top_albums(listens),
         "top_tracks": top_tracks(listens),
+        "monthly_top_artists": monthly_top_artists(listens),
+        "favorite_track": favorite_track(listens),
+        "genres": top_genres(listens),
+        "decades": decades(listens),
         "per_month": per_month(listens),
         "per_weekday": per_weekday(listens),
         "per_hour": per_hour(listens),
