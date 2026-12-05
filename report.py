@@ -42,6 +42,7 @@ td:first-child,th:first-child{text-align:left}
 SCRIPT = """
 if (window.Chart) {
   Chart.defaults.color = "#a9a9b2";
+  Chart.defaults.locale = "de-DE";
   for (const c of CHARTS) {
     new Chart(document.getElementById(c.id), {
       type: "bar",

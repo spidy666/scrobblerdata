@@ -15,6 +15,10 @@ STYLE = """
 .heat i{aspect-ratio:1;border-radius:2px;min-width:0}
 .heat{grid-template-columns:repeat(27,1fr);margin-bottom:8px}
 .scroll{overflow-x:auto}
+.week{display:grid;grid-template-columns:2em repeat(24,1fr);gap:2px;align-items:center}
+.week b,.week small{font-size:.7rem;font-weight:400;color:#a9a9b2}
+.week i{aspect-ratio:1;border-radius:2px}
+.week.axis small{grid-column:span 6;margin-top:4px}
 """
 
 
@@ -72,8 +76,72 @@ def _calendar(data):
         f"Jede Spalte ist eine Woche (Montag oben). Je heller, desto mehr; Maximum {_number(peak)}."))
 
 
+def _chart_specs(data):
+    """All extra charts as plain data; rendered both as canvas and as table."""
+    specs = []
+
+    def add(key, title, labels, series, kind="bar", horizontal=False, note=""):
+        if labels:
+            specs.append({"id": f"x-{key}", "title": title, "labels": labels, "series": series,
+                          "type": kind, "horizontal": horizontal, "note": note})
+
+    def listens(values):
+        return [("Listens", values)]
+
+    top = data["top_artists"]
+    add("artists", "Top-Künstler im Vergleich", [a for a, _ in top], listens([n for _, n in top]),
+        horizontal=True)
+    progress = data["artist_progress"]
+    if progress and len(progress[0][1]) > 1:
+        add("race", "Rennen deiner Top 5", MONTHS[: len(progress[0][1])], progress, kind="line",
+            note="Aufaddierte Listens seit Januar.")
+    if data["year"] is None:
+        years = data["per_year"]
+        add("years", "Listens pro Jahr", [str(y) for y in years], listens(list(years.values())),
+            note="Jahre ohne Daten fehlen auf der Achse.")
+    genres = data["genres"]["top"]
+    add("genres", "Genres im Vergleich", [g for g, _ in genres], listens([n for _, n in genres]),
+        horizontal=True)
+    decades = data["decades"]["counts"]
+    add("decades", "Jahrzehnte", [f"{d}er" for d, _ in decades], listens([n for _, n in decades]))
+    lands = data["countries"]["top"]
+    add("countries", "Herkunftsländer", [c for c, _ in lands], listens([n for _, n in lands]),
+        horizontal=True)
+    return specs
+
+
+def _chart_section(spec):
+    height = max(220, 30 * len(spec["labels"]) + 40) if spec["horizontal"] else 240
+    head = ["", *(name for name, _ in spec["series"])]
+    rows = [
+        [label, *(values[i] for _, values in spec["series"])]
+        for i, label in enumerate(spec["labels"])
+    ]
+    table = _table([[escape(str(c)) for c in row] for row in [head, *rows]])
+    return _section(spec["title"], (
+        f'<div class="chart" style="height:{height}px"><canvas id="{spec["id"]}" role="img" '
+        f'aria-label="{spec["title"]}"></canvas></div>'
+        f'<details><summary>Als Tabelle</summary><div class="scroll">{table}</div></details>'
+        + (_note(spec["note"]) if spec["note"] else "")))
+
+
+def _week_grid(data):
+    matrix = data["weekday_hour"]
+    peak = max(max(row) for row in matrix)
+    days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    cells = "".join(
+        f"<b>{day}</b>" + "".join(
+            f'<i style="background:{LEVELS[_level(n, peak)]}" title="{day} {hour:02d} Uhr: {n}"></i>'
+            for hour, n in enumerate(row))
+        for day, row in zip(days, matrix)
+    )
+    axis = "<b></b>" + "".join(f"<small>{h}</small>" for h in (0, 6, 12, 18))
+    return _section("Wann du hörst", f'<div class="week">{cells}</div><div class="week axis">{axis}</div>'
+                    + _note(f"Wochentag mal Uhrzeit. Je heller, desto mehr; Maximum {_number(peak)}."))
+
+
 def sections(data):
-    parts = [_calendar(data)]
+    parts = [_week_grid(data), *map(_chart_section, _chart_specs(data)), _calendar(data)]
     parts.append(_section("Meilensteine", _table(
         (f"{_number(n)}.", f"{day:%d.%m.%Y}", f"{escape(track)}<br><small>{escape(artist)}</small>")
         for n, day, artist, track in data["milestones"])))
@@ -116,20 +184,37 @@ def _labels(data):
     return [str(p) for p in periods] if data["year"] is None else [MONTHS[p - 1] for p in periods]
 
 
+def _js(value):
+    # "<" is escaped so that names cannot close the script element.
+    return json.dumps(value).replace("<", "\\u003c")
+
+
 def script(data):
+    specs = _chart_specs(data)
     trend = data["genre_trend"]
-    payload = json.dumps({
-        "labels": _labels(data),
-        "datasets": [
-            {"label": g, "data": values, "borderColor": c, "backgroundColor": c,
-             "borderWidth": 2, "pointRadius": 4}
-            for (g, values), c in zip(trend["series"], COLORS)
-        ],
-    }).replace("<", "\\u003c")
-    return (
-        "<script>if (window.Chart && document.getElementById('trend')) "
-        f"new Chart(document.getElementById('trend'), {{type: 'line', data: {payload}, options: "
-        "{maintainAspectRatio: false, interaction: {mode: 'index', intersect: false}, "
-        "scales: {y: {beginAtZero: true, grid: {color: '#2c2c30'}, ticks: {callback: v => v + ' %'}}, "
-        "x: {grid: {display: false}}}}});</script>"
-    )
+    if trend["series"] and len(trend["periods"]) > 1:
+        specs.append({"id": "trend", "labels": _labels(data), "series": trend["series"],
+                      "type": "line", "horizontal": False, "percent": True})
+    return f"<script>const EXTRA = {_js(specs)}, COLORS = {_js(COLORS)};{CHART_SCRIPT}</script>"
+
+
+CHART_SCRIPT = """
+for (const spec of EXTRA) {
+  const canvas = document.getElementById(spec.id);
+  if (!window.Chart || !canvas) continue;
+  const line = spec.type === "line", flat = spec.horizontal;
+  const value = {beginAtZero: true, grid: {color: "#2c2c30"},
+    ticks: spec.percent ? {callback: v => v + " %"} : {precision: 0}};
+  const category = {grid: {display: false}, ticks: {autoSkip: !flat}};
+  new Chart(canvas, {
+    type: spec.type,
+    data: {labels: spec.labels, datasets: spec.series.map(([label, data], i) => ({
+      label, data, borderColor: COLORS[i], backgroundColor: COLORS[i],
+      borderWidth: line ? 2 : 0, pointRadius: 4, borderRadius: 4, maxBarThickness: 22}))},
+    options: {maintainAspectRatio: false, indexAxis: flat ? "y" : "x",
+      interaction: {mode: "index", intersect: false, axis: flat ? "y" : "x"},
+      plugins: {legend: {display: spec.series.length > 1}},
+      scales: flat ? {x: value, y: category} : {x: category, y: value}}
+  });
+}
+"""

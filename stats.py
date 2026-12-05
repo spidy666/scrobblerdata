@@ -349,6 +349,26 @@ def album_covers(listens, albums):
     return [found.get((_norm(artist), _norm(album))) for (album, artist), _ in albums]
 
 
+def weekday_hour(listens):
+    """7 x 24 matrix of listens, Monday first."""
+    matrix = [[0] * 24 for _ in range(7)]
+    for x in listens:
+        when = local(x[0])
+        matrix[when.weekday()][when.hour] += 1
+    return matrix
+
+
+def artist_progress(listens, n=5):
+    """Cumulative listens per month (1-12) of the top artists in one year."""
+    result = []
+    for name, _ in top_artists(listens, n):
+        months = per_month([x for x in listens if _artist_key(x) == _norm(name)])
+        result.append((name, [sum(months[: i + 1]) for i in range(12)]))
+    # Do not draw months after the last listen as if they had happened.
+    last = max((local(x[0]).month for x in listens), default=0)
+    return [(name, values[:last]) for name, values in result]
+
+
 def _summary(listens):
     return {**distinct_counts(listens), **listening_time(listens)}
 
@@ -379,6 +399,9 @@ def build_report(raw_listens, year=None):
         "decades": decades(listens),
         "per_month": per_month(listens),
         "day_counts": day_counts(listens),
+        "weekday_hour": weekday_hour(listens),
+        "per_year": listens_per_year(listens),
+        "artist_progress": artist_progress(listens) if year is not None else [],
         "milestones": milestones(listens),
         "mainstream": mainstream(listens),
         "countries": countries(listens),

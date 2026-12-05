@@ -168,3 +168,12 @@ def test_artist_data_covers_and_genre_trend(conn):
     assert stats.album_covers(listens, [(("R", "A"), 1), (("Other", "B"), 1)]) == ["u", None]
     trend = stats.genre_trend(listens, by_year=False)
     assert trend == {"periods": [1, 2], "series": [("pop", [0, 100]), ("rock", [100, 0])]}
+
+
+def test_weekday_hour_and_artist_progress(conn):
+    add(conn, ts(2012, 1, 2, 23), artist="A")  # a Monday
+    add(conn, ts(2012, 3, 5, 23), artist="A")
+    listens = db.load_listens(conn)
+    assert stats.weekday_hour(listens)[0][23] == 2
+    assert stats.artist_progress(listens) == [("A", [1, 1, 2])]
+    assert stats.artist_progress([]) == []
