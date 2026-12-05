@@ -3,6 +3,8 @@
 import json
 from html import escape
 
+import story
+
 CHART_JS = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
 MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -230,6 +232,42 @@ CARD_SCRIPT = """
 """
 
 
+def _story_slides(data):
+    summary, year = data["summary"], data["year"]
+    t, big = story.text, story.big
+    slides = [
+        t("Dein Wrapped") + big(str(year) if year else "Die ganze Zeit") + t("Tippe, um weiterzugehen."),
+        t("Du hast so viele Minuten gehört:") + big(number(round(summary["total_ms"] / 60_000)))
+        + t(f"{number(summary['listens'])} Listens, {number(summary['artists'])} Künstler"),
+    ]
+    artist, count = data["top_artists"][0]
+    slides.append(t("Dein Top-Künstler") + big(artist) + t(f"{number(count)}× gehört"))
+    slides.append(t("Deine Top 5") + _ranking([(a, None, c) for a, c in data["top_artists"][:5]]))
+    fav = data["favorite_track"]
+    slides.append(t("Dein Lieblingssong") + big(fav["track"]) + t(f"{fav['artist']}, {number(fav['count'])}×"))
+    if data["genres"]["top"]:
+        slides.append(t("Deine Top-Genres")
+                      + _ranking([(g, None, c) for g, c in data["genres"]["top"][:5]])
+                      + _coverage(data["genres"]["coverage_percent"]))
+    kind, value = data["listener_types"][0]
+    name, reason = TYPES[kind]
+    slides.append(t("Dein Hörtyp") + big(name)
+                  + t(reason.format(percent(value)) if value is not None else reason))
+    age = data["listening_age"]
+    if age:
+        slides.append(t("Dein Hör-Alter") + big(f"{age['age']} Jahre")
+                      + t(f"Deine meiste Musik stammt von {age['from']}–{age['to']}.")
+                      + _coverage(age["coverage_percent"]))
+    new = data["new_artists"]
+    if new and new["has_earlier_data"]:
+        slides.append(t("Neu entdeckt") + big(number(new["count"])) + t("Künstler, die du vorher nie gehört hattest"))
+    streak = data["streak"][0]
+    slides.append(t("Deine längste Serie") + big(f"{streak} {'Tag' if streak == 1 else 'Tage'}") + t("am Stück mit Musik"))
+    slides.append('<img id="story-card" alt="Deine Wrapped-Karte">'
+                  + t("Zum Speichern: lange drücken oder den Knopf unter dem Report nutzen."))
+    return slides
+
+
 def render(data):
     year = data["year"]
     title = f"Dein Wrapped {year}" if year else "Dein Wrapped: die gesamte Zeit"
@@ -239,7 +277,7 @@ def render(data):
     active_day, active_count = data["most_active_day"]
 
     parts = [
-        f"<header><h1>{title}</h1></header>",
+        f"<header><h1>{title}</h1></header>{story.START_BUTTON}",
         _section("Überblick", _tiles([
             ("Listens", number(summary["listens"]), ""),
             ("Minuten gehört", number(round(summary["total_ms"] / 60_000)),
@@ -311,8 +349,8 @@ def render(data):
     return (
         '<!doctype html>\n<html lang="de"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{title}</title><style>{STYLE}</style></head><body><main>"
+        f"<title>{title}</title><style>{STYLE}{story.STYLE}</style></head><body><main>"
         + "\n".join(parts)
-        + f'</main><script src="{CHART_JS}"></script>'
-        + f"<script>const CHARTS = {json.dumps(charts)};{SCRIPT}</script>{card_script}</body></html>\n"
+        + f'</main>{story.overlay(_story_slides(data))}<script src="{CHART_JS}"></script>'
+        + f"<script>const CHARTS = {json.dumps(charts)};{SCRIPT}</script>{card_script}<script>{story.SCRIPT}</script></body></html>\n"
     )

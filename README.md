@@ -33,6 +33,9 @@ python -m pytest                              # Tests
 Der Sync kann jederzeit mit Strg+C abgebrochen werden; der nächste Aufruf macht
 weiter.
 
+Im Report startet „Story starten“ eine Folien-Ansicht: rechts tippen geht weiter,
+links zurück (am Rechner: Pfeiltasten, Esc schließt).
+
 ## Wie gerechnet wird
 
 - Alle Auswertungen in Europe/Berlin.
